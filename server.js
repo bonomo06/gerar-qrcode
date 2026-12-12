@@ -74,6 +74,8 @@ function requireAdmin(req, res, next) {
 const app = express();
 app.use(express.json());
 app.use(express.static(join(__dirname, 'public')));
+// Na Vercel o public/ é servido pela CDN só em /index.html; a raiz cai aqui
+app.get('/', (req, res) => res.redirect('/index.html'));
 
 // Redirecionamento (é isso que o QR code abre)
 app.get('/r/:slug', async (req, res) => {
