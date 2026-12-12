@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gerar QR Code</title>
+  <style>
+    :root { --bg:#f5f6f8; --card:#fff; --text:#1d2129; --muted:#6b7280; --border:#e5e7eb; --accent:#2563eb; --danger:#dc2626; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0f1115; --card:#181b22; --text:#e7e9ee; --muted:#9aa1ad; --border:#2a2f3a; --accent:#3b82f6; --danger:#ef4444; }
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
+    main { max-width: 860px; margin: 0 auto; padding: 24px 16px; }
+    h1 { font-size: 1.5rem; margin: 0 0 16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; margin-bottom:16px; }
+    form { display:grid; gap:10px; grid-template-columns: 2fr 1fr 1fr auto; }
+    @media (max-width: 640px) { form { grid-template-columns: 1fr; } }
+    input { padding:10px; border:1px solid var(--border); border-radius:8px; background:transparent; color:inherit; font:inherit; min-width:0; }
+    button { padding:10px 14px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+    button.ghost { background:transparent; color:var(--text); border:1px solid var(--border); }
+    button.danger { background:transparent; color:var(--danger); border:1px solid var(--danger); }
+    .err { color:var(--danger); margin-top:8px; min-height:1.2em; }
+    .item { display:flex; gap:16px; align-items:flex-start; }
+    .item img { width:120px; height:120px; border-radius:8px; background:#fff; flex-shrink:0; }
+    .info { flex:1; min-width:0; }
+    .info a, .info .dest { word-break: break-all; }
+    .muted { color:var(--muted); font-size:.9rem; }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+    .actions a { text-decoration:none; }
+    @media (max-width: 520px) { .item { flex-direction:column; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Gerar QR Code</h1>
+
+  <div class="card">
+    <form id="form">
+      <input name="url" type="url" placeholder="https://destino.com" required>
+      <input name="name" placeholder="Nome (opcional)">
+      <input name="slug" placeholder="slug (opcional)">
+      <button type="submit">Gerar</button>
+    </form>
+    <div class="err" id="err"></div>
+  </div>
+
+  <div id="list"></div>
+</main>
+
+<script>
+  const $list = document.getElementById('list');
+  const $err = document.getElementById('err');
+
+  function getToken() {
+    let token = null;
+    try { token = localStorage.getItem('qr_admin_token'); } catch {}
+    if (!token) {
+      token = prompt('Senha do painel:') || '';
+      try { localStorage.setItem('qr_admin_token', token); } catch {}
+    }
+    return token;
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      ...opts,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+    });
+    if (res.status === 401) {
+      try { localStorage.removeItem('qr_admin_token'); } catch {}
+      throw new Error('Senha inválida — recarregue a página para tentar de novo');
+    }
+    if (res.status === 204) return null;
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro');
+    return data;
+  }
+
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+  async function render() {
+    let links;
+    try { links = await api('/api/links'); }
+    catch (ex) { $list.innerHTML = `<p class="err">${esc(ex.message)}</p>`; return; }
+    if (!links.length) { $list.innerHTML = '<p class="muted">Nenhum QR code ainda.</p>'; return; }
+    $list.innerHTML = links.map((l) => `
+      <div class="card item">
+        <img src="/api/links/${l.slug}/qr.png?size=240" alt="QR ${esc(l.slug)}">
+        <div class="info">
+          <strong>${esc(l.name || l.slug)}</strong>
+          <div><a href="${esc(l.shortUrl)}" target="_blank">${esc(l.shortUrl)}</a></div>
+          <div class="muted dest">→ ${esc(l.url)}</div>
+          <div class="muted">${l.clicks} acesso(s)${l.lastAccess ? ' · último em ' + new Date(l.lastAccess).toLocaleString('pt-BR') : ''}</div>
+          <div class="actions">
+            <a href="/api/links/${l.slug}/qr.png?size=1000&download=1"><button class="ghost">Baixar PNG</button></a>
+            <a href="/api/links/${l.slug}/qr.svg?download=1"><button class="ghost">Baixar SVG</button></a>
+            <button class="ghost" data-edit="${l.slug}">Trocar destino</button>
+            <button class="danger" data-del="${l.slug}">Apagar</button>
+          </div>
+        </div>
+      </div>`).join('');
+  }
+
+  document.getElementById('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $err.textContent = '';
+    const body = Object.fromEntries(new FormData(e.target));
+    try {
+      await api('/api/links', { method: 'POST', body: JSON.stringify(body) });
+      e.target.reset();
+      render();
+    } catch (ex) { $err.textContent = ex.message; }
+  });
+
+  $list.addEventListener('click', async (e) => {
+    const { edit, del } = e.target.dataset;
+    try {
+      if (edit) {
+        const url = prompt('Novo destino (o QR continua o mesmo):');
+        if (!url) return;
+        await api(`/api/links/${edit}`, { method: 'PATCH', body: JSON.stringify({ url }) });
+      } else if (del) {
+        if (!confirm('Apagar esse QR code? Quem escanear vai cair num 404.')) return;
+        await api(`/api/links/${del}`, { method: 'DELETE' });
+      } else return;
+      render();
+    } catch (ex) { alert(ex.message); }
+  });
+
+  render();
+</script>
+</body>
+</html>
